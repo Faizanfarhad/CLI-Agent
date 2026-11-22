@@ -10,6 +10,16 @@ and RAG-based retrieval over Markdown notes.
 > carefully. Docker access is powerful; membership in the `docker` group is
 > effectively root-level access to the host.
 
+## License
+
+This project uses a custom source-available license; it is not an
+OSI-approved open-source license. Individuals may use, modify, and share it for
+personal, noncommercial purposes. Any use by an organization, or monetized use
+by an individual, requires a separate paid commercial license. The minimum
+commercial fee is US$100 per licensee per 12-month period. See [LICENSE](LICENSE)
+for the complete terms or contact
+[Faizan Farhad](mailto:faizanfarhad2211@gmail.com) for commercial licensing.
+
 ## Features
 
 - Streams Ollama responses and thinking output.
@@ -62,7 +72,38 @@ second server on the same address.
 The current chat request options are set in `Agent.py`, including `num_ctx=5120`,
 `keep_alive="20m"`, and `num_thread=9`. The context setting limits the combined
 prompt, tools, retrieved memory, and conversation messages. The maximum number
-of tool rounds and memory retrieval limits are configured in `config.py`.
+of tool rounds between confirmation checkpoints and memory retrieval limits are
+configured in `config.py`. At each checkpoint, the agent asks in the terminal
+whether to continue the current task. It also asks before executing the third
+consecutive identical tool call; declining returns to the CLI with the task
+marked incomplete.
+
+## Tool-error dataset
+
+Tool and model-response failures are recorded in the existing SQLite database
+at `savedMem/agent_memory.db`. No separate database server or new dependency is
+needed. The `tool_call_errors` table is created automatically with these fields:
+
+| Column | Contents |
+| --- | --- |
+| `id`, `created_at` | Record ID and timestamp. |
+| `session_id`, `model_name`, `interaction_mode` | Session, model, and text/voice mode. |
+| `failure_stage` | `tool_execution`, `tool_dispatch`, or `model_response`. |
+| `request_text` | The current user request (not private model reasoning). |
+| `tool_name`, `tool_call_id`, `tool_arguments` | Model-generated tool call details; nullable for model-response errors. |
+| `error_type`, `error_message`, `stack_trace` | Failure diagnostics. |
+
+Tool exceptions, unknown tool names, reported TTS failures, nonzero Docker
+playground exit codes, and Ollama/httpx response failures are logged. Tool
+failures are also returned to the model as tool results so it can recover
+instead of terminating the chat. The
+agent prints a notice if the SQLite write fails; it does not hide the original
+tool failure.
+
+These records may contain private request text, file paths, or tool arguments.
+Keep the database private and review/redact records before using them for
+training. Error rows are retained independently of chat-session deletion. This
+dataset stores errors only; it does not automatically train or fine-tune a model.
 
 ## Build the Docker playground image
 
@@ -139,6 +180,7 @@ to close the active session and stop the playground container.
 | `/models <id>` | Switch to a listed model ID. |
 | `/current_model` | Show the active model name. |
 | `/mic` | Record one utterance from the microphone and transcribe it. |
+| `/voice_chat` | Start continuous voice conversation; say “stop voice chat” or “exit voice chat” to return to the CLI. |
 | `/sessions` | List previous sessions that contain saved chats. |
 | `/sessions <id>` | Resume a listed session and close the active session. |
 | `/delete_session <id>` | Permanently delete a session and its chat history after confirmation. |

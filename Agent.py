@@ -1,7 +1,8 @@
 import json
 import sqlite3
+import traceback
 from pathlib import Path
-
+from typing import Optional
 import httpx
 import ollama
 from config import *
@@ -38,6 +39,7 @@ from tools.save_memory import (
     save_long_term_memories,
     search_long_term_memories,
 )
+from tools.tool_error_store import ToolErrorStoreError, record_tool_error
 
 from tools.voice_chat import (
     speak_model,
@@ -66,14 +68,7 @@ def text_to_voice():
                     "text": {
                         "type": "string",
                         "description": "Text to speak.",
-                    },
-                    "own_voice": {
-                        "type": "string",
-                        "description": (
-                            f" if path of own_voice:`{OWN_VOICE_PATH}` is None or empty then Choose a own_voice from the `{available_voices}`"
-                            "If omitted, speak_model uses its default voice."
-                        ),
-                    },
+                    }
                 },
                 "required": ["text"],
             },
@@ -315,6 +310,142 @@ available_functions = {
 
 }
 
+
+def _tool_call_signature(tool_call) -> str:
+    return json.dumps(
+        {
+            "name": tool_call.function.name,
+            "arguments": tool_call.function.arguments,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        default=str,
+    )
+
+
+def _confirm_tool_continuation(reason: str) -> bool:
+    try:
+        answer = input(f"\n{reason} Continue this task? [y/N]: ").strip().casefold()
+    except EOFError:
+        return False
+    return answer in {"y", "yes"}
+
+
+def _record_agent_error(
+    error: Exception,
+    *,
+    query: str,
+    session_id: int,
+    interaction_mode: str,
+    failure_stage: str,
+    tool_name: str | None = None,
+    tool_call_id: str | None = None,
+    tool_arguments=None,
+) -> None:
+    try:
+        row_id = record_tool_error(
+            session_id=session_id,
+            model_name=MODEL_NAME,
+            interaction_mode=interaction_mode,
+            failure_stage=failure_stage,
+            request_text=query,
+            tool_name=tool_name,
+            tool_call_id=tool_call_id,
+            tool_arguments=tool_arguments,
+            error=error,
+            stack_trace=traceback.format_exc(),
+        )
+    except ToolErrorStoreError as store_error:
+        print(f"\nCould not save error to SQLite: {store_error}\n", flush=True)
+    else:
+        if row_id is not None:
+            print(f"\nSaved error dataset row {row_id} to SQLite.\n", flush=True)
+
+
+def _stream_model_response(
+    *,
+    query: str,
+    session_id: int,
+    interaction_mode: str,
+    **chat_options,
+):
+    try:
+        yield from ollama.chat(**chat_options)
+    except (ollama.ResponseError, httpx.HTTPError) as error:
+        _record_agent_error(
+            error,
+            query=query,
+            session_id=session_id,
+            interaction_mode=interaction_mode,
+            failure_stage="model_response",
+        )
+        raise
+
+
+def _tool_result_failure(result) -> str | None:
+    if isinstance(result, tuple) and len(result) == 2 and result[1] is False:
+        return str(result[0]) or "Tool reported failure."
+
+    if not isinstance(result, dict):
+        return None
+
+    for action, outcome in result.items():
+        if not isinstance(outcome, dict):
+            continue
+        exit_code = outcome.get("exit_code")
+        if isinstance(exit_code, int) and exit_code != 0:
+            output = str(outcome.get("output", "")).strip()
+            return (
+                f"{action} execution exited with status {exit_code}"
+                + (f": {output}" if output else "")
+            )
+    return None
+
+
+def _execute_tool_call(
+    tool_call,
+    *,
+    query: str,
+    session_id: int,
+    interaction_mode: str,
+) -> str:
+    tool_function_call = getattr(tool_call, "function", None)
+    raw_tool_name = getattr(tool_function_call, "name", "<unknown>")
+    tool_name = (
+        raw_tool_name if isinstance(raw_tool_name, str) else repr(raw_tool_name)
+    )
+    arguments = getattr(tool_function_call, "arguments", None)
+    tool_call_id = getattr(tool_call, "id", None)
+    failure_stage = "tool_dispatch"
+
+    try:
+        if not isinstance(raw_tool_name, str):
+            raise TypeError("Tool name must be a string.")
+        function = available_functions.get(tool_name)
+        if function is None:
+            raise LookupError(f"Unknown tool: {tool_name}")
+
+        failure_stage = "tool_execution"
+        print(f"\ntool '{tool_name}' called\n")
+        result = function(**arguments)
+        result_failure = _tool_result_failure(result)
+        if result_failure:
+            raise RuntimeError(result_failure)
+        return str(result)
+    except Exception as error:
+        _record_agent_error(
+            error,
+            query=query,
+            session_id=session_id,
+            interaction_mode=interaction_mode,
+            failure_stage=failure_stage,
+            tool_name=tool_name,
+            tool_call_id=tool_call_id,
+            tool_arguments=arguments,
+        )
+        return f"Tool {tool_name} failed: {type(error).__name__}: {error}"
+
+
 def tool_call(query, session_id: int):
     retrieved = pipeline.query(query).get("Top_relevant_memory_chunks", [])
     relevant_memory = [
@@ -349,8 +480,14 @@ def tool_call(query, session_id: int):
     messages.append({"role": "user", "content": query})
 
     tool_results = []
-    for _ in range(MAX_TOOL_ROUNDS):
-        stream = ollama.chat(
+    rounds_since_checkpoint = 0
+    last_tool_call_signature = None
+    repeated_tool_call_count = 0
+    while True:
+        stream = _stream_model_response(
+            query=query,
+            session_id=session_id,
+            interaction_mode="text",
             model=MODEL_NAME,
             messages=messages,
             tools=tools,
@@ -358,8 +495,7 @@ def tool_call(query, session_id: int):
             keep_alive="20m",
             stream=True,
             options={
-                "num_ctx": 5120,     # Locks the total memory allocation safely inside your 6GB  VRAM (defined to take ~2GB)
-                # "num_predict": 4096,  # Bound output generation; this does not increase num_ctx.
+                "num_ctx": 5120,
                 "num_thread": 9,
             },
 
@@ -373,14 +509,14 @@ def tool_call(query, session_id: int):
         for chunk in stream:
             if chunk.message.thinking:
                 if not thinking_started:
-                    print(f"\n{"=" * 40}THINKING{"=" * 40}\n")
+                    print("\n" + "=" * 40 + "THINKING" + "=" * 40 + "\n")
                     thinking_started = True
                 print(chunk.message.thinking, flush=True, end="")
 
             if chunk.message.content:
                 response_parts.append(chunk.message.content)
                 if not answer_started:
-                    print(f"\n{"=" * 40}Final Answer{"=" * 40}\n")
+                    print("\n" + "=" * 40 + "Final Answer" + "=" * 40 + "\n")
                     answer_started = True
                 print(chunk.message.content, flush=True, end="")
 
@@ -407,17 +543,38 @@ def tool_call(query, session_id: int):
                     print(f"\n{memory_status}\n", flush=True)
             return
 
-        print(f"\n{"=" * 40}TOOL CALLING{"=" * 40}\n")
+        print("\n" + "=" * 40 + "TOOL CALLING" + "=" * 40 + "\n")
+        rounds_since_checkpoint += 1
         messages.append(assistant_message)
 
         for tool_call in assistant_message.tool_calls:
-            function = available_functions.get(tool_call.function.name)
-            if function is None:
-                raise ValueError(f"Unknown tool: {tool_call.function.name}")
-            print(f"\ntool '{tool_call.function.name}' called\n")
+            signature = _tool_call_signature(tool_call)
+            if signature == last_tool_call_signature:
+                repeated_tool_call_count += 1
+            else:
+                last_tool_call_signature = signature
+                repeated_tool_call_count = 1
 
-            result = function(**tool_call.function.arguments)
-            result_text = str(result)
+            if repeated_tool_call_count >= REPEATED_TOOL_CALL_LIMIT:
+                if not _confirm_tool_continuation(
+                    "The same tool call is about to reach "
+                    f"{repeated_tool_call_count} consecutive executions."
+                ):
+                    print(
+                        "Stopped this task after repeated identical tool calls. "
+                        "Status: INCOMPLETE.\n",
+                        flush=True,
+                    )
+                    return
+                last_tool_call_signature = None
+                repeated_tool_call_count = 0
+
+            result_text = _execute_tool_call(
+                tool_call,
+                query=query,
+                session_id=session_id,
+                interaction_mode="text",
+            )
 
             if len(result_text) > MAX_TOOL_RESULT_CHARS:
                 result_text = (
@@ -432,14 +589,170 @@ def tool_call(query, session_id: int):
             })
             print(f"\n'tool call result : {result_text}' \n")
 
-    print(
-        f"\nStopped after {MAX_TOOL_ROUNDS} tool rounds. "
-        "Status: INCOMPLETE (no verified final result).\n",
-        flush=True,
-    )
+        if rounds_since_checkpoint >= TOOL_ROUNDS_PER_CHECKPOINT:
+            if not _confirm_tool_continuation(
+                f"Reached the {TOOL_ROUNDS_PER_CHECKPOINT}-round tool checkpoint."
+            ):
+                print("Stopped at user request. Status: INCOMPLETE.\n", flush=True)
+                return
+            rounds_since_checkpoint = 0
 
-def chat(query, session_id: int):
-    tool_call(query, session_id)
+def voice_chat_tool_call(query, session_id: int):
+    retrieved = pipeline.query(query).get("Top_relevant_memory_chunks", [])
+    relevant_memory = [
+        {
+            "id": chunk["id"],
+            "text": chunk["text"][:MAX_MEMORY_CHARS_PER_CHUNK],
+        }
+        for chunk in retrieved[:MAX_MEMORY_CHUNKS]
+    ]
+    sqlite_memories = search_long_term_memories(query, limit=MAX_MEMORY_CHUNKS)
+    relevant_sqlite_memories = [
+        {
+            "id": memory["id"],
+            "category": memory["category"],
+            "content": str(memory["content"])[:MAX_MEMORY_CHARS_PER_CHUNK],
+        }
+        for memory in sqlite_memories
+    ]
+    messages = [
+        {
+            "role": "system",
+            "content": (
+                f"{VOICE_SYSTEM_PROMPT}\n\n"
+                "Relevant Markdown/RAG memory (may be empty):\n"
+                f"{json.dumps(relevant_memory, ensure_ascii=False)}"
+                "\n\nRelevant SQLite long-term memories (may be empty):\n"
+                f"{json.dumps(relevant_sqlite_memories, ensure_ascii=False)}"
+            ),
+        },
+    ]
+    messages.extend(load_recent_messages(session_id))
+    messages.append({"role": "user", "content": query})
+
+    tool_results = []
+    rounds_since_checkpoint = 0
+    last_tool_call_signature = None
+    repeated_tool_call_count = 0
+    while True:
+        stream = _stream_model_response(
+            query=query,
+            session_id=session_id,
+            interaction_mode="voice",
+            model=MODEL_NAME,
+            messages=messages,
+            tools=tools,
+            think=True,
+            keep_alive="20m",
+            stream=True,
+            options={
+                "num_ctx": 5120,
+                "num_thread": 9,
+            },
+
+        )
+
+        assistant_message = None
+        thinking_started = False
+        answer_started = False
+        response_parts = []
+
+        for chunk in stream:
+            if chunk.message.thinking:
+                if not thinking_started:
+                    print("\n" + "=" * 40 + "THINKING" + "=" * 40 + "\n")
+                    thinking_started = True
+                print(chunk.message.thinking, flush=True, end="")
+
+            if chunk.message.content:
+                response_parts.append(chunk.message.content)
+                if not answer_started:
+                    print("\n" + "=" * 40 + "Final Answer" + "=" * 40 + "\n")
+                    answer_started = True
+                print(chunk.message.content, flush=True, end="")
+
+            if chunk.message.tool_calls:
+                assistant_message = chunk.message
+
+        if assistant_message is None:
+            final_answer = "".join(response_parts).strip()
+            if final_answer:
+                save_chat_turn(session_id, query, final_answer)
+                try:
+                    memory_status = review_and_save_durable_memories(
+                        query, final_answer, tool_results, session_id
+                    )
+                except (
+                    httpx.HTTPError,
+                    ollama.ResponseError,
+                    json.JSONDecodeError,
+                    ValueError,
+                    sqlite3.Error,
+                ) as error:
+                    print(f"\nMemory persistence failed: {error}\n", flush=True)
+                else:
+                    print(f"\n{memory_status}\n", flush=True)
+            return
+
+        print("\n" + "=" * 40 + "TOOL CALLING" + "=" * 40 + "\n")
+        rounds_since_checkpoint += 1
+        messages.append(assistant_message)
+
+        for tool_call in assistant_message.tool_calls:
+            signature = _tool_call_signature(tool_call)
+            if signature == last_tool_call_signature:
+                repeated_tool_call_count += 1
+            else:
+                last_tool_call_signature = signature
+                repeated_tool_call_count = 1
+
+            if repeated_tool_call_count >= REPEATED_TOOL_CALL_LIMIT:
+                if not _confirm_tool_continuation(
+                    "The same tool call is about to reach "
+                    f"{repeated_tool_call_count} consecutive executions."
+                ):
+                    print(
+                        "Stopped this task after repeated identical tool calls. "
+                        "Status: INCOMPLETE.\n",
+                        flush=True,
+                    )
+                    return
+                last_tool_call_signature = None
+                repeated_tool_call_count = 0
+
+            result_text = _execute_tool_call(
+                tool_call,
+                query=query,
+                session_id=session_id,
+                interaction_mode="voice",
+            )
+
+            if len(result_text) > MAX_TOOL_RESULT_CHARS:
+                result_text = (
+                    result_text[:MAX_TOOL_RESULT_CHARS]
+                    + "\n[Tool output truncated to limit context size.]"
+                )
+
+            tool_results.append(result_text)
+            messages.append({
+                "role": "tool",
+                "content": result_text,
+            })
+            print(f"\n'tool call result : {result_text}' \n")
+
+        if rounds_since_checkpoint >= TOOL_ROUNDS_PER_CHECKPOINT:
+            if not _confirm_tool_continuation(
+                f"Reached the {TOOL_ROUNDS_PER_CHECKPOINT}-round tool checkpoint."
+            ):
+                print("Stopped at user request. Status: INCOMPLETE.\n", flush=True)
+                return
+            rounds_since_checkpoint = 0
+
+def chat(query, session_id: int,voice_chat:Optional[bool | None] = False):
+    if voice_chat:
+        voice_chat_tool_call(query,session_id)
+    else:
+        tool_call(query, session_id)
 
 
 # making it work as a chatbot
@@ -475,10 +788,12 @@ def main():
                 print("/models <id> : for swtiching to that model id")
                 print("/current_model : for checking the current model that is getting used")
                 print("/mic : use for giving the voice input")
+                print("/voice_chat : start continuous voice conversation (say 'stop voice chat' to return)")
                 print("/new : for creating the new session")
                 print("/exit : for exiting from the program\n")
-                print("""information regarding the /models command : this should be called before calling the model otherwise it can't be switched to the other model  \nEx: after running the Agent.py you should use the /models to see the list of available model(should be update manually by you in the config.py on the list variable called models_availabel) and for switching to that model just use /model <id> """)
-                print("\n\n")
+                print("""information regarding the /models command : this should be called before calling the model otherwise it can't be switched to the other model""")
+                print("\n")
+                print("="*50)
                 continue
             
             
@@ -499,8 +814,11 @@ def main():
                     if model_id > len(models_availabel):
                         print("Model id dosent exist ,please make sure you enterned correct id")
                         continue
-                    
-                    MODEL_NAME = models_availabel[model_id]
+                    try:
+                        MODEL_NAME = models_availabel[model_id]
+                        print(f"Successfully switched to {MODEL_NAME}\n")
+                    except Exception as e: 
+                        print(f"Not able to switched ,Error : {e}")
                     continue
                 except Exception as e:
                     print(f"Error : {e}")
@@ -592,18 +910,45 @@ def main():
             ######for taking input from the mic 
             if query == "/mic":
                 mic_query = listen_to_mic()
-                if mic_query is not None or mic_query != "":
-                    chat(mic_query, active_session_id)
+                if not mic_query or not mic_query.strip():
+                    print("No speech recognized. Please try again.")
                     continue
-                else:
-                    print(f"query is None ,Check you mic")
-                    continue
-            
+                try:
+                    chat(mic_query.strip(), active_session_id)
+                except (ollama.ResponseError, httpx.HTTPError) as error:
+                    print(f"Ollama request failed; continuing chat: {error}")
+                                 
+                continue
+
+            #######for voice chat
+            if query == "/voice_chat":
+                stop_phrases = {"stop voice chat", "exit voice chat"}
+                while True:
+                    mic_query = listen_to_mic()
+                    if not mic_query or not mic_query.strip():
+                        print("No speech recognized; listening again.")
+                        continue
+
+                    normalized_query = mic_query.strip()
+                    if normalized_query.casefold() in stop_phrases:
+                        print("Voice chat ended.")
+                        break
+
+                    try:
+                        voice_chat_tool_call(normalized_query, active_session_id)
+                    except (ollama.ResponseError, httpx.HTTPError) as error:
+                        print(f"Ollama request failed; continuing voice chat: {error}")
+                    print("\n")
+                continue
+
             if query.startswith("/") and query.split(maxsplit=1)[0].lower() not in availabel_commands:
                 print("Unknown command. Use /help to see the available commands")
                 continue
-
-            chat(query, active_session_id)
+            try:
+                chat(query, active_session_id)
+            except (ollama.ResponseError, httpx.HTTPError) as error:
+                print(f"Ollama request failed; continuing chat: {error}")
+                                
     finally:
         try:
             if active_session_id is not None:

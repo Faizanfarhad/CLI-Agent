@@ -47,7 +47,7 @@ def speak_model(text:str,own_voice:Optional[str | None] = OWN_VOICE_PATH):
     
     global tts_model
     
-    available_voices = ['bill_boerst','caro_davy','charles','cosette','eponine','eve'
+    available_voices = ['bill_boerst','caro_davy','charles','cosette','eponine','eve',
         'fantine',
         'george' ,
         'jane' ,
@@ -63,11 +63,18 @@ def speak_model(text:str,own_voice:Optional[str | None] = OWN_VOICE_PATH):
         ]
     
     
-    # Export a voice state for fast loading later
-    if Path(own_voice).exists() or own_voice in available_voices:
-        model_state = tts_model.get_state_for_audio_prompt(own_voice)
+    if own_voice is None:
+        voice_prompt = "eve"
+    elif own_voice in available_voices:
+        voice_prompt = own_voice
+    elif Path(own_voice).is_file():
+        voice_prompt = own_voice
     else:
-        model_state = tts_model.get_state_for_audio_prompt("eve")
+        raise ValueError(
+            "own_voice must be a supported voice name or an existing audio file."
+        )
+
+    model_state = tts_model.get_state_for_audio_prompt(voice_prompt)
         
     export_model_state(model_state, "testing/some_voice.safetensors")
         

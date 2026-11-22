@@ -25,6 +25,31 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_session_time
     ON messages(session_id, created_at);
 
+CREATE TABLE IF NOT EXISTS tool_call_errors (
+    id INTEGER PRIMARY KEY,
+    session_id INTEGER,
+    model_name TEXT NOT NULL,
+    interaction_mode TEXT NOT NULL,
+    failure_stage TEXT NOT NULL,
+    request_text TEXT NOT NULL,
+    tool_name TEXT,
+    tool_call_id TEXT,
+    tool_arguments TEXT,
+    error_type TEXT NOT NULL,
+    error_message TEXT NOT NULL,
+    stack_trace TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_tool_call_errors_model_created
+    ON tool_call_errors(model_name, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_tool_call_errors_session
+    ON tool_call_errors(session_id);
+
+CREATE INDEX IF NOT EXISTS idx_tool_call_errors_stage
+    ON tool_call_errors(failure_stage);
+
 CREATE TABLE IF NOT EXISTS memories (
     id INTEGER PRIMARY KEY,
     memory_type TEXT NOT NULL CHECK (memory_type IN ('short_term', 'long_term')),
