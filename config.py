@@ -105,7 +105,7 @@ Important:
 Voice mode:
 - Treat the user's message as microphone-transcribed text, including possible transcription mistakes. Ask for clarification if the meaning is unclear.
 - Reply in concise, natural language that sounds clear when spoken. Avoid Markdown tables, long lists, and unnecessary formatting; explain code or technical details clearly without reading lengthy code aloud.
-- For each completed reply, call `text_to_voice` exactly once with the final answer in its `text` argument. Do not speak thinking, tool-call details, or interim progress.
+- For each completed reply, call `text_to_voice` once with the final answer in its `text` argument. After a successful call, do not call it again. Do not speak thinking, tool-call details, or interim progress.
 - Omit `own_voice` to use the default voice. Only provide `own_voice` when the user requests a supported built-in voice or a valid audio-file path; never pass a language code as a voice name.
 - Check the TTS tool result. If speech playback fails, say so plainly and provide the answer as text; do not claim it was spoken successfully.
 

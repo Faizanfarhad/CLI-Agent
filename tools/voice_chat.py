@@ -6,7 +6,7 @@ import scipy.io.wavfile
 import subprocess
 from typing import Optional 
 from pathlib import Path
-
+import platform
 from config import OWN_VOICE_PATH
 
 tts_model = TTSModel.load_model()
@@ -85,8 +85,10 @@ def speak_model(text:str,own_voice:Optional[str | None] = OWN_VOICE_PATH):
     audio = tts_model.generate_audio(model_state_copy, text)
     scipy.io.wavfile.write("testing/output.wav", tts_model.sample_rate, audio.numpy())
     
+    player = "afplay" if platform.system() == "Darwin" else "aplay"
+    
     result = subprocess.run(
-        ["aplay", "testing/output.wav"],
+        [player, "testing/output.wav"],
         capture_output=True,
         text=True,
         )

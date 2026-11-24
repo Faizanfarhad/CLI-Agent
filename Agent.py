@@ -402,12 +402,36 @@ def _tool_result_failure(result) -> str | None:
     return None
 
 
+def _retry_empty_response(messages: list[dict], retry_count: int) -> bool:
+    if retry_count >= 1:
+        print(
+            "\nThe model returned no answer after one retry. "
+            "Status: INCOMPLETE.\n",
+            flush=True,
+        )
+        return False
+
+    messages.append({
+        "role": "user",
+        "content": (
+            "Your previous response ended without a user-facing answer or a tool "
+            "call. Continue the original request and provide a user-facing answer."
+        ),
+    })
+    print(
+        "\nThe model returned no answer. Asking it to complete the request once more.\n",
+        flush=True,
+    )
+    return True
+
+
 def _execute_tool_call(
     tool_call,
     *,
     query: str,
     session_id: int,
     interaction_mode: str,
+    successful_once_tools: set[str] | None = None,
 ) -> str:
     tool_function_call = getattr(tool_call, "function", None)
     raw_tool_name = getattr(tool_function_call, "name", "<unknown>")
@@ -417,6 +441,17 @@ def _execute_tool_call(
     arguments = getattr(tool_function_call, "arguments", None)
     tool_call_id = getattr(tool_call, "id", None)
     failure_stage = "tool_dispatch"
+
+    if (
+        interaction_mode == "voice"
+        and tool_name == "text_to_voice"
+        and successful_once_tools is not None
+        and tool_name in successful_once_tools
+    ):
+        return (
+            "Speech already played successfully for this reply. "
+            "Do not call text_to_voice again; provide the final answer."
+        )
 
     try:
         if not isinstance(raw_tool_name, str):
@@ -431,6 +466,12 @@ def _execute_tool_call(
         result_failure = _tool_result_failure(result)
         if result_failure:
             raise RuntimeError(result_failure)
+        if (
+            interaction_mode == "voice"
+            and tool_name == "text_to_voice"
+            and successful_once_tools is not None
+        ):
+            successful_once_tools.add(tool_name)
         return str(result)
     except Exception as error:
         _record_agent_error(
@@ -483,6 +524,7 @@ def tool_call(query, session_id: int):
     rounds_since_checkpoint = 0
     last_tool_call_signature = None
     repeated_tool_call_count = 0
+    empty_response_retries = 0
     while True:
         stream = _stream_model_response(
             query=query,
@@ -525,22 +567,27 @@ def tool_call(query, session_id: int):
 
         if assistant_message is None:
             final_answer = "".join(response_parts).strip()
-            if final_answer:
-                save_chat_turn(session_id, query, final_answer)
-                try:
-                    memory_status = review_and_save_durable_memories(
-                        query, final_answer, tool_results, session_id
-                    )
-                except (
-                    httpx.HTTPError,
-                    ollama.ResponseError,
-                    json.JSONDecodeError,
-                    ValueError,
-                    sqlite3.Error,
-                ) as error:
-                    print(f"\nMemory persistence failed: {error}\n", flush=True)
-                else:
-                    print(f"\n{memory_status}\n", flush=True)
+            if not final_answer:
+                if _retry_empty_response(messages, empty_response_retries):
+                    empty_response_retries += 1
+                    continue
+                return
+
+            save_chat_turn(session_id, query, final_answer)
+            try:
+                memory_status = review_and_save_durable_memories(
+                    query, final_answer, tool_results, session_id
+                )
+            except (
+                httpx.HTTPError,
+                ollama.ResponseError,
+                json.JSONDecodeError,
+                ValueError,
+                sqlite3.Error,
+            ) as error:
+                print(f"\nMemory persistence failed: {error}\n", flush=True)
+            else:
+                print(f"\n{memory_status}\n", flush=True)
             return
 
         print("\n" + "=" * 40 + "TOOL CALLING" + "=" * 40 + "\n")
@@ -634,6 +681,8 @@ def voice_chat_tool_call(query, session_id: int):
     rounds_since_checkpoint = 0
     last_tool_call_signature = None
     repeated_tool_call_count = 0
+    empty_response_retries = 0
+    successful_once_tools: set[str] = set()
     while True:
         stream = _stream_model_response(
             query=query,
@@ -676,22 +725,27 @@ def voice_chat_tool_call(query, session_id: int):
 
         if assistant_message is None:
             final_answer = "".join(response_parts).strip()
-            if final_answer:
-                save_chat_turn(session_id, query, final_answer)
-                try:
-                    memory_status = review_and_save_durable_memories(
-                        query, final_answer, tool_results, session_id
-                    )
-                except (
-                    httpx.HTTPError,
-                    ollama.ResponseError,
-                    json.JSONDecodeError,
-                    ValueError,
-                    sqlite3.Error,
-                ) as error:
-                    print(f"\nMemory persistence failed: {error}\n", flush=True)
-                else:
-                    print(f"\n{memory_status}\n", flush=True)
+            if not final_answer:
+                if _retry_empty_response(messages, empty_response_retries):
+                    empty_response_retries += 1
+                    continue
+                return
+
+            save_chat_turn(session_id, query, final_answer)
+            try:
+                memory_status = review_and_save_durable_memories(
+                    query, final_answer, tool_results, session_id
+                )
+            except (
+                httpx.HTTPError,
+                ollama.ResponseError,
+                json.JSONDecodeError,
+                ValueError,
+                sqlite3.Error,
+            ) as error:
+                print(f"\nMemory persistence failed: {error}\n", flush=True)
+            else:
+                print(f"\n{memory_status}\n", flush=True)
             return
 
         print("\n" + "=" * 40 + "TOOL CALLING" + "=" * 40 + "\n")
@@ -725,6 +779,7 @@ def voice_chat_tool_call(query, session_id: int):
                 query=query,
                 session_id=session_id,
                 interaction_mode="voice",
+                successful_once_tools=successful_once_tools,
             )
 
             if len(result_text) > MAX_TOOL_RESULT_CHARS:

@@ -1,17 +1,17 @@
-ollama
-httpx
-docker
-PyMuPDF
-sentence-transformers
-faiss-cpu
-llama-index-core
-numpy
-torch
+ollama>= 0.6.3
+httpx>=0.28.1
+docker>= 7.2.0
+PyMuPDF>=2.1
+sentence-transformers>=6.3.0
+faiss-cpu>=1.15.1
+llama-index-core>=0.14.25
+numpy>=2.5.4
+torch>=2.15.0
 
 # Voice generation and microphone transcription
-pocket_tts
-scipy
-sounddevice
-silero-vad
-transformers
-faster-whisper
+pocket_tts>=4.0.1
+scipy>=1.18.1
+sounddevice>=0.5.6
+silero-vad>=6.2.3
+transformers>=5.23.0
+faster-whisper>=1.2.1

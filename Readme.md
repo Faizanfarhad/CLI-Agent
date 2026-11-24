@@ -231,7 +231,8 @@ the tool loop or recreated on the host.
 ## Text-to-speech
 
 The optional `text_to_voice` tool uses `pocket_tts`, `scipy`, and `aplay` to
-generate `testing/output.wav` and play it.
+generate `testing/output.wav` and play it. In voice chat, a successful playback
+is guarded so the same reply cannot trigger speech playback more than once.
 
 - Set `voice_path` in `config.py` to a valid local audio prompt, or leave it as
   `None`/a missing path to use Pocket TTS's default voice.
@@ -343,6 +344,13 @@ The playground execution tool expects the environment created at agent startup
 to have a live container attached. Confirm that `playground_env.start()` ran
 successfully and that the tool dispatcher passes that same environment to the
 playground helper.
+
+### Model returns to the prompt without answering
+
+If a streamed response contains neither an answer nor a tool call, the agent
+retries the request once with an instruction to provide a user-facing answer. If
+the second response is also empty, it reports the request as incomplete instead
+of silently returning to the prompt.
 
 ### Ollama tool-call JSON is incomplete
 
