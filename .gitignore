@@ -8,6 +8,8 @@ savedMem/
 
 workspace/
 
+output/
+
 current_version_work.txt
 bugs.txt
 .playwright-mcp
