@@ -10,16 +10,6 @@ and RAG-based retrieval over Markdown notes.
 > carefully. Docker access is powerful; membership in the `docker` group is
 > effectively root-level access to the host.
 
-## License
-
-This project uses a custom source-available license; it is not an
-OSI-approved open-source license. Individuals may use, modify, and share it for
-personal, noncommercial purposes. Any use by an organization, or monetized use
-by an individual, requires a separate paid commercial license. The minimum
-commercial fee is US$100 per licensee per 12-month period. See [LICENSE](LICENSE)
-for the complete terms or contact
-[Faizan Farhad](mailto:faizanfarhad2211@gmail.com) for commercial licensing.
-
 ## Features
 
 - Streams Ollama responses and thinking output.
@@ -78,6 +68,15 @@ whether to continue the current task. It also asks before executing the third
 consecutive identical tool call; declining returns to the CLI with the task
 marked incomplete.
 
+When a model response appears to ask for user confirmation (for example,
+the model's confirmation wording does not itself pause or authorize the
+workflow. The Python dispatcher requires a typed `yes` before executing `write`,
+`rm`, `mv`, `mkdir`, `touch`, `persist_long_term_memory`, or any `playground`
+call, in both text and voice chat. Any other input, including `no`, a blank
+reply, or EOF, means the tool is not executed. This approval is checked for each
+call; the model cannot bypass it by omitting or ignoring a confirmation request.
+The successful text-to-speech playback limit is also enforced in the dispatcher.
+
 ## Tool-error dataset
 
 Tool and model-response failures are recorded in the existing SQLite database
@@ -92,13 +91,17 @@ needed. The `tool_call_errors` table is created automatically with these fields:
 | `request_text` | The current user request (not private model reasoning). |
 | `tool_name`, `tool_call_id`, `tool_arguments` | Model-generated tool call details; nullable for model-response errors. |
 | `error_type`, `error_message`, `stack_trace` | Failure diagnostics. |
+| `fingerprint`, `occurrence_count`, `last_seen_at` | Duplicate signature, repeat count, and most recent occurrence time. |
 
 Tool exceptions, unknown tool names, reported TTS failures, nonzero Docker
 playground exit codes, and Ollama/httpx response failures are logged. Tool
 failures are also returned to the model as tool results so it can recover
-instead of terminating the chat. The
-agent prints a notice if the SQLite write fails; it does not hide the original
-tool failure.
+instead of terminating the chat. Matching errors (same model, mode, stage, tool,
+exception type, and normalized message) update the existing row's occurrence
+count and last-seen timestamp instead of creating duplicate rows. The first
+request and arguments remain as the sample. Existing historical duplicate rows
+are not deleted. The agent reports SQLite write failures without hiding the
+original tool failure.
 
 These records may contain private request text, file paths, or tool arguments.
 Keep the database private and review/redact records before using them for
@@ -245,14 +248,20 @@ is guarded so the same reply cannot trigger speech playback more than once.
 ### Microphone input
 
 Use `/mic` to record a single utterance. Silero VAD detects speech and
-Faster-Whisper's `small` model transcribes it on CPU. The model may be downloaded
-the first time it is initialized. Microphone capture requires a working audio
-input device and the PortAudio system library used by `sounddevice`; package
-names vary by Linux distribution.
+Faster-Whisper's `small` model transcribes it on CPU with English selected and
+beam search set to 5. The larger model may take longer and need more memory; it
+may be downloaded the first time it is initialized. Microphone capture requires
+a working audio input device and the PortAudio system library used by
+`sounddevice`; package names vary by Linux distribution.
 
-`voice_chat.py` also loads an `AutoProcessor` from `ASR_MODEL_DIR`. If startup
-fails while loading it, verify that this setting in `config.py` points to a
-compatible local model directory.
+For speech-recognition tuning, set `ASR_LANGUAGE` in `config.py` to a Whisper
+language code (for example, `"en"`) when you mostly speak one language. Setting
+it to `None` enables automatic language detection. Set `ASR_INITIAL_PROMPT` to
+likely names or domain-specific terms if those are often transcribed
+incorrectly. `SPEECH_THRESHOLD` controls how readily quiet speech is captured;
+lower values can also admit more background noise. `ASR_MODEL_NAME` can be
+changed to a larger Faster-Whisper model for potentially better recognition at
+the cost of more memory and slower CPU transcription.
 
 ## Persistent memory and RAG
 

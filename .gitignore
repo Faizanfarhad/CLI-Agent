@@ -7,3 +7,7 @@ testing/
 savedMem/
 
 workspace/
+
+current_version_work.txt
+bugs.txt
+.playwright-mcp

@@ -9,6 +9,7 @@ from config import *
 from tools.file_tools import (read_file,
                               read_pdf,
                               write)
+from tools.playwright_mcp import run_browser, _BROWSER_ACTIONS
 from tools.os_tools import (
     ls,
     pwd,
@@ -45,6 +46,7 @@ from tools.voice_chat import (
     speak_model,
     listen_to_mic
 ) 
+from tools.playwright_mcp import run_browser, _BROWSER_ACTIONS ,browser_tool
 
 #load the docker env for the agent playground
 playground_env = AgentLinuxEnv()
@@ -55,6 +57,16 @@ active_session_id: int | None = None
 MEMORY_DIR.mkdir(parents=True, exist_ok=True)
 MEMORY_FILE.touch(exist_ok=True)
 pipeline = RagPipelineConnector(doc_path=MEMORY_FILE,device="cpu",chunk_overlap=30)
+
+TOOL_RESULT_LIMITS = {
+    "read_file": 6000,
+    "read_pdf": 6000,
+    "search_document": 4000,
+    "browser": 6000,
+    "playground": 2000,
+    "ls": 2000,
+    "find": 2000,
+}
 
 def text_to_voice():
     return {
@@ -278,6 +290,7 @@ tools = [
     get_full_path,
     persist_long_term_memory(),
     text_to_voice(),
+    browser_tool(),
 ]
 available_functions = {
     #file tools
@@ -307,6 +320,9 @@ available_functions = {
     
     #TTS mode
     "text_to_voice" : speak_model,
+    
+    #Browser automation
+    "browser": run_browser,
 
 }
 
@@ -321,6 +337,32 @@ def _tool_call_signature(tool_call) -> str:
         ensure_ascii=False,
         default=str,
     )
+
+
+_APPROVAL_REQUIRED_TOOLS = {
+    "mkdir",
+    "mv",
+    "persist_long_term_memory",
+    "playground",
+    "rm",
+    "touch",
+    "write",
+    "browser",
+}
+
+
+def _confirm_tool_execution(tool_name: str, arguments: dict) -> bool:
+    print(
+        "\nTool execution requires your approval:\n"
+        f"Tool: {tool_name}\n"
+        f"Arguments:\n{json.dumps(arguments, ensure_ascii=False, indent=2, default=str)}",
+        flush=True,
+    )
+    try:
+        answer = input("Type 'yes' to execute; anything else cancels: ")
+    except EOFError:
+        return False
+    return answer.strip().casefold() == "yes"
 
 
 def _confirm_tool_continuation(reason: str) -> bool:
@@ -459,6 +501,15 @@ def _execute_tool_call(
         function = available_functions.get(tool_name)
         if function is None:
             raise LookupError(f"Unknown tool: {tool_name}")
+
+        if tool_name in _APPROVAL_REQUIRED_TOOLS:
+            if not isinstance(arguments, dict):
+                raise TypeError("Tool arguments must be an object.")
+            if not _confirm_tool_execution(tool_name, arguments):
+                return (
+                    "Approval was not granted; the tool was not executed. "
+                    "Do not retry it unless the user explicitly approves."
+                )
 
         failure_stage = "tool_execution"
         print(f"\ntool '{tool_name}' called\n")
@@ -623,10 +674,13 @@ def tool_call(query, session_id: int):
                 interaction_mode="text",
             )
 
-            if len(result_text) > MAX_TOOL_RESULT_CHARS:
+            tool_name = tool_call.function.name
+            limit = TOOL_RESULT_LIMITS.get(tool_name, MAX_TOOL_RESULT_CHARS)
+            if len(result_text) > limit:
                 result_text = (
-                    result_text[:MAX_TOOL_RESULT_CHARS]
-                    + "\n[Tool output truncated to limit context size.]"
+                    result_text[:limit]
+                    + "\n[Tool output truncated; "
+                    f"{len(result_text) - limit} chars omitted.]"
                 )
 
             tool_results.append(result_text)
@@ -782,10 +836,13 @@ def voice_chat_tool_call(query, session_id: int):
                 successful_once_tools=successful_once_tools,
             )
 
-            if len(result_text) > MAX_TOOL_RESULT_CHARS:
+            tool_name = tool_call.function.name
+            limit = TOOL_RESULT_LIMITS.get(tool_name, MAX_TOOL_RESULT_CHARS)
+            if len(result_text) > limit:
                 result_text = (
-                    result_text[:MAX_TOOL_RESULT_CHARS]
-                    + "\n[Tool output truncated to limit context size.]"
+                    result_text[:limit]
+                    + "\n[Tool output truncated; "
+                    f"{len(result_text) - limit} chars omitted.]"
                 )
 
             tool_results.append(result_text)

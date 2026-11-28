@@ -8,7 +8,14 @@ from relevantMemoryFetch.rag_tools.create_embeddings import create_embedding
 from relevantMemoryFetch.rag_tools.ranker import build_faiss_index
 from relevantMemoryFetch.rag_tools.retrieve_topk import retrieve_top_k
 from relevantMemoryFetch.rag_tools.text_cleaner import clean_text
-            
+
+from functools import lru_cache
+
+@lru_cache(maxsize=2)
+def _load_embedding_model(model_name: str, device: str) -> SentenceTransformer:
+    """Load one model per (name, device) and reuse it for every pipeline."""
+    return SentenceTransformer(model_name, device=device)
+
 class RagPipelineConnector:
     """
     RAG pipeline using FAISS retrieval + optional LLM generation.
@@ -41,15 +48,15 @@ class RagPipelineConnector:
         self.embd_model_name = embd_model_name
         self.llm_device = llm_device
 
-        self.embd_model = SentenceTransformer(self.embd_model_name, device=self.device)
+        self.embd_model = _load_embedding_model(self.embd_model_name, self.device)
         self.refresh_index()
 
     def refresh_index(self) -> None:
         """Re-read the memory source and rebuild its chunks/index using the loaded model."""
         source_text = (
-            read_file(self.doc_path)
-            if self.doc_path is not None
-            else self.doc_text or ""
+        Path(self.doc_path).read_text(encoding="utf-8")
+        if self.doc_path is not None
+        else self.doc_text or ""
         )
         cleaned_text = clean_text(source_text)
         

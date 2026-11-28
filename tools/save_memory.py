@@ -38,7 +38,10 @@ CREATE TABLE IF NOT EXISTS tool_call_errors (
     error_type TEXT NOT NULL,
     error_message TEXT NOT NULL,
     stack_trace TEXT,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    fingerprint TEXT,
+    occurrence_count INTEGER NOT NULL DEFAULT 1,
+    last_seen_at TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_tool_call_errors_model_created
@@ -129,7 +132,7 @@ def create_session(db_path: str | Path = DATABASE_PATH) -> int:
 
 
 def list_sessions(
-    limit: int = 20,
+    limit: int = 10,
     db_path: str | Path = DATABASE_PATH,
 ) -> list[dict[str, object]]:
     """List non-empty sessions, newest activity first."""
@@ -203,7 +206,7 @@ def resume_session(
 
 def load_recent_messages(
     session_id: int,
-    limit: int = 12,
+    limit: int = 4,
     db_path: str | Path = DATABASE_PATH,
 ) -> list[dict[str, str]]:
     """Load a bounded recent context, excluding tool-call and tool-output records."""

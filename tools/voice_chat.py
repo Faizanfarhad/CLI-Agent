@@ -103,11 +103,13 @@ import numpy as np
 import sounddevice as sd
 import torch
 from silero_vad import load_silero_vad
-from transformers import AutoProcessor
 from faster_whisper import WhisperModel
 
 from config import (
-    ASR_MODEL_DIR,
+    ASR_BEAM_SIZE,
+    ASR_INITIAL_PROMPT,
+    ASR_LANGUAGE,
+    ASR_MODEL_NAME,
     SAMPLE_RATE,
     PRE_BUFFER_CHUNKS,
     CHUNK_SAMPLES,
@@ -115,17 +117,20 @@ from config import (
     SILENCE_CHUNKS
     )
 
-MODEL_DIR = ASR_MODEL_DIR
 device = "cpu"
-dtype = torch.float32
 
 vad_model = load_silero_vad()
-processor = AutoProcessor.from_pretrained(MODEL_DIR, trust_remote_code=True)
-asr_model = WhisperModel("small", device=device, compute_type="float32")
+asr_model = WhisperModel(ASR_MODEL_NAME, device=device, compute_type="float32")
 
 
-def transcribe(audio_np):
-    segments, _ = asr_model.transcribe(audio_np, beam_size=1)
+def transcribe(audio_np: np.ndarray) -> str:
+    segments, _ = asr_model.transcribe(
+        audio_np,
+        beam_size=ASR_BEAM_SIZE,
+        language=ASR_LANGUAGE,
+        initial_prompt=ASR_INITIAL_PROMPT,
+        condition_on_previous_text=False,
+    )
     return "".join(seg.text for seg in segments).strip()
 
 def listen_loop():
