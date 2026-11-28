@@ -1,9 +1,14 @@
 
-# CLI Agent 
+<p align="center">
+  <img src="assets/mosaic-cli-logo.svg" width="144" alt="Mosaic CLI logo">
+</p>
 
-A local Ollama CLI agent with streaming responses, thinking output, tool calling,
-Docker sandboxed execution, session-based chat history, SQLite long-term memory,
-and RAG-based retrieval over Markdown notes.
+<h1 align="center">Mosaic CLI</h1>
+
+<p align="center">
+  A local-first Ollama agent with streaming, tool calling, a Docker playground,
+  session memory, and RAG over your notes.
+</p>
 
 > **Warning:** This agent can read, write, move, or delete files and execute shell
 > commands inside its Docker playground. Review tool requests and generated commands
