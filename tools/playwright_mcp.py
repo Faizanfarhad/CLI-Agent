@@ -24,6 +24,8 @@ PLAYWRIGHT_PARAMS = StdioServerParameters(
     args=[
         "-y", "@playwright/mcp@latest",
         "--headless",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
         "--isolated",
         "--no-sandbox",
         "--image-responses", "omit",

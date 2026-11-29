@@ -35,6 +35,7 @@
   daemon.
 - Python dependencies listed in [`requirements.txt`](requirements.txt). Install
   them in a virtual environment using the commands in [Run the agent](#run-the-agent).
+- Node.js 18 or later with `npx` on `PATH` for the Playwright MCP server.
 - The `agent-sandbox` Docker image. See [Build the Docker playground image](#build-the-docker-playground-image).
 
 ## Configuration
@@ -204,6 +205,8 @@ The model is given these tools by `Agent.py`:
 | `read_file(path)` | Read a UTF-8 text file. |
 | `read_pdf(path)` | Extract text from a PDF. |
 | `write(path, content)` | Write UTF-8 text and create missing parent directories. |
+| `load_document(path)` | Extract a text or PDF file into the document index and return its `doc_id`. |
+| `search_document(doc_id, query)` | Return the most relevant passages from a loaded document. |
 | `ls(command)` | Run `ls` with the supplied argument list. |
 | `pwd(command)` | Run `pwd` with the supplied argument list. |
 | `cd(command)` | Change the agent process's working directory. |
@@ -212,10 +215,30 @@ The model is given these tools by `Agent.py`:
 | `playground(...)` | Run shell commands or Python inside the session's Docker container. |
 | `persist_long_term_memory(content, category, importance)` | Save one validated durable SQLite memory entry for the active session. |
 | `text_to_voice(text, own_voice=None)` | Generate speech and play it through the host audio player. |
+| `browser(action, ...)` | Drive a headless Chromium page through Playwright MCP: `navigate`, `snapshot`, `click`, `type`, `press_key`, or `close`. Requires typed approval. |
 
 The source also defines other OS helpers, but a helper is only available to the
 model if it appears in the `tools` list and has a matching entry in
 `available_functions`. Check both places before adding a tool.
+
+## Browser automation
+
+The `browser` tool starts one long-lived headless Playwright MCP process per
+agent run (`npx @playwright/mcp@latest`). It exposes six compact actions instead
+of registering all of the server's tools, which keeps the prompt small:
+
+```json
+{"action": "navigate", "url": "https://example.com"}
+{"action": "snapshot"}
+{"action": "click", "target": "e13"}
+{"action": "type", "target": "e20", "text": "hello"}
+{"action": "press_key", "key": "Enter"}
+{"action": "close"}
+```
+
+`snapshot` returns the page's accessibility tree with element references such as
+`e13`; pass those references to `click` and `type`. Every browser call requires
+typed `yes` approval, and results are capped at 6000 characters.
 
 ## Playground behavior and limits
 

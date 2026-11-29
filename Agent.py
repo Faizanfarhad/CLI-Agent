@@ -8,8 +8,10 @@ import ollama
 from config import *
 from tools.file_tools import (read_file,
                               read_pdf,
-                              write)
-from tools.playwright_mcp import run_browser, _BROWSER_ACTIONS
+                              write,
+                              load_document,
+                              search_document)
+from tools.playwright_mcp import browser_tool, run_browser
 from tools.os_tools import (
     ls,
     pwd,
@@ -46,7 +48,6 @@ from tools.voice_chat import (
     speak_model,
     listen_to_mic
 ) 
-from tools.playwright_mcp import run_browser, _BROWSER_ACTIONS ,browser_tool
 
 #load the docker env for the agent playground
 playground_env = AgentLinuxEnv()
@@ -282,6 +283,8 @@ tools = [
     read_file,
     read_pdf,
     write,
+    load_document,
+    search_document,
     command_tool("ls", "List files and directories."),
     command_tool("pwd", "Show the current working directory."),
     command_tool("cd", "Change the current working directory."),
@@ -297,6 +300,8 @@ available_functions = {
     "read_file": read_file,
     "read_pdf": read_pdf,
     "write": write_and_refresh_memory,
+    "load_document": load_document,
+    "search_document": search_document,
 
     #os tools
     "grep":grep,
@@ -385,7 +390,7 @@ def _record_agent_error(
     tool_arguments=None,
 ) -> None:
     try:
-        row_id = record_tool_error(
+        row_id, is_new, occurrence_count = record_tool_error(
             session_id=session_id,
             model_name=MODEL_NAME,
             interaction_mode=interaction_mode,
@@ -401,7 +406,17 @@ def _record_agent_error(
         print(f"\nCould not save error to SQLite: {store_error}\n", flush=True)
     else:
         if row_id is not None:
-            print(f"\nSaved error dataset row {row_id} to SQLite.\n", flush=True)
+            if is_new:
+                print(
+                    f"\nSaved error dataset row {row_id} to SQLite.\n",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"\nUpdated existing error row {row_id} "
+                    f"(seen {occurrence_count} times).\n",
+                    flush=True,
+                )
 
 
 def _stream_model_response(
@@ -523,6 +538,8 @@ def _execute_tool_call(
             and successful_once_tools is not None
         ):
             successful_once_tools.add(tool_name)
+        if isinstance(result, (dict, list)):
+            return json.dumps(result, ensure_ascii=False, default=str)
         return str(result)
     except Exception as error:
         _record_agent_error(
@@ -1014,45 +1031,55 @@ def main():
             
             #######For creating the new session 
             if query == "/new":
-                close_session(active_session_id)
-                active_session_id = create_session()
-                print(f"Started new session {active_session_id}.")
-                continue
-            
+                try:
+                    close_session(active_session_id)
+                    active_session_id = create_session()
+                    print(f"Started new session {active_session_id}.")
+                    continue
+                except Exception as e:
+                    print(f"Error : {e}")
+                    continue
             ######for taking input from the mic 
             if query == "/mic":
-                mic_query = listen_to_mic()
-                if not mic_query or not mic_query.strip():
-                    print("No speech recognized. Please try again.")
-                    continue
                 try:
-                    chat(mic_query.strip(), active_session_id)
-                except (ollama.ResponseError, httpx.HTTPError) as error:
-                    print(f"Ollama request failed; continuing chat: {error}")
-                                 
-                continue
-
-            #######for voice chat
-            if query == "/voice_chat":
-                stop_phrases = {"stop voice chat", "exit voice chat"}
-                while True:
                     mic_query = listen_to_mic()
                     if not mic_query or not mic_query.strip():
-                        print("No speech recognized; listening again.")
+                        print("No speech recognized. Please try again.")
                         continue
-
-                    normalized_query = mic_query.strip()
-                    if normalized_query.casefold() in stop_phrases:
-                        print("Voice chat ended.")
-                        break
-
                     try:
-                        voice_chat_tool_call(normalized_query, active_session_id)
+                        chat(mic_query.strip(), active_session_id)
                     except (ollama.ResponseError, httpx.HTTPError) as error:
-                        print(f"Ollama request failed; continuing voice chat: {error}")
-                    print("\n")
-                continue
+                        print(f"Ollama request failed; continuing chat: {error}")
 
+                    continue
+                except Exception as e:
+                    print(f"Error : {e}")
+                    continue
+            #######for voice chat
+            if query == "/voice_chat":
+                try:
+                    stop_phrases = {"stop voice chat", "exit voice chat"}
+                    while True:
+                        mic_query = listen_to_mic()
+                        if not mic_query or not mic_query.strip():
+                            print("No speech recognized; listening again.")
+                            continue
+
+                        normalized_query = mic_query.strip()
+                        if normalized_query.casefold() in stop_phrases:
+                            print("Voice chat ended.")
+                            break
+
+                        try:
+                            voice_chat_tool_call(normalized_query, active_session_id)
+                        except (ollama.ResponseError, httpx.HTTPError) as error:
+                            print(f"Ollama request failed; continuing voice chat: {error}")
+                        print("\n")
+                    continue
+                except Exception as e:
+                    print(f"Error : {e}")
+                    continue
+                
             if query.startswith("/") and query.split(maxsplit=1)[0].lower() not in availabel_commands:
                 print("Unknown command. Use /help to see the available commands")
                 continue

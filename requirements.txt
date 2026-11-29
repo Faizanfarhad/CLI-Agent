@@ -7,6 +7,7 @@ faiss-cpu>=1.15.1
 llama-index-core>=0.14.25
 numpy>=2.5.4
 torch>=2.15.0
+mcp>=1.0.0
 
 # Voice generation and microphone transcription
 pocket_tts>=4.0.1

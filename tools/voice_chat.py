@@ -9,7 +9,7 @@ from pathlib import Path
 import platform
 from config import OWN_VOICE_PATH
 
-tts_model = TTSModel.load_model()
+tts_model = TTSModel.load_model(language="english")
 
 def speak_model(text:str,own_voice:Optional[str | None] = OWN_VOICE_PATH):
     """_summary_
@@ -124,6 +124,10 @@ asr_model = WhisperModel(ASR_MODEL_NAME, device=device, compute_type="float32")
 
 
 def transcribe(audio_np: np.ndarray) -> str:
+    # Whisper expects 16 kHz float32 in [-1, 1]; normalize quiet microphone input.
+    peak = float(np.max(np.abs(audio_np))) if audio_np.size else 0.0
+    if peak > 0:
+        audio_np = audio_np * (0.95 / peak)
     segments, _ = asr_model.transcribe(
         audio_np,
         beam_size=ASR_BEAM_SIZE,

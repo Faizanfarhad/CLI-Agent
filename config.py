@@ -2,7 +2,7 @@ from pathlib import Path
 import time 
 
 #######Add your local downloaded model in this list 
-models_availabel = ["gpt20b","gemma27b-4bit","qwen3.8-27b","maternion/context-1"]  #Update this to see the available models in the /models commmand
+models_availabel = ["gpt20b","gemma27b-4bit","qwen3.8-27b","maternion/context-1","bonsai-2:27b"]  #Update this to see the available models in the /models commmand
 
 #default is first model 
 MODEL_NAME = models_availabel[0] #and use the /models <id> (id would be the index of the model) to switch on that 
@@ -52,12 +52,12 @@ voice_path = "testing/myvoice.wav"
 OWN_VOICE_PATH =  voice_path if Path(voice_path).exists() else None
 
 ## Listening components
-ASR_MODEL_NAME = "small"
+ASR_MODEL_NAME = "small.en"
 ASR_LANGUAGE: str | None = "en"  # Pin English to avoid language auto-detection errors.
 ASR_INITIAL_PROMPT: str | None = None  # Optional names or domain terms that may be misrecognized.
 ASR_BEAM_SIZE = 5
 SAMPLE_RATE = 16000
-CHUNK_SAMPLES = 512  # 32 ms per chunk (required by Silero VAD at 16kHz)
+CHUNK_SAMPLES = 512  # 32 ms at 16 kHz; Silero VAD window and Whisper's native rate
 SILENCE_CHUNKS = 35  # ~1.12 s trailing silence; avoids splitting at short pauses.
 PRE_BUFFER_CHUNKS = 15  # ~480 ms lookback to reduce clipped initial sounds.
 SPEECH_THRESHOLD = 0.35  # More sensitive to soft speech; may pick up more background noise.
