@@ -7,7 +7,7 @@ import subprocess
 from typing import Optional 
 from pathlib import Path
 import platform
-from config import OWN_VOICE_PATH
+from config import OWN_VOICE_PATH,VOICE_DEVICE,COMPUTE_TYPE
 
 tts_model = TTSModel.load_model(language="english")
 
@@ -117,10 +117,10 @@ from config import (
     SILENCE_CHUNKS
     )
 
-device = "cpu"
+device = VOICE_DEVICE
 
 vad_model = load_silero_vad()
-asr_model = WhisperModel(ASR_MODEL_NAME, device=device, compute_type="float32")
+asr_model = WhisperModel(ASR_MODEL_NAME, device=device, compute_type=COMPUTE_TYPE)
 
 
 def transcribe(audio_np: np.ndarray) -> str:

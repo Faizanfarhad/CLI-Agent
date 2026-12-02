@@ -428,3 +428,7 @@ inspect Ollama service logs for details.
 ### The Local Model that i used 
 - [GPT-oss-20b Uncensored](https://huggingface.co/DavidAU/OpenAi-GPT-oss-20b-abliterated-uncensored-NEO-Imatrix-gguf)
 - [Gemma3-27b-4bit-Uncensored](https://huggingface.co/llmfan46/gemma-3-27b-it-ultra-uncensored-heretic-GGUF)
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

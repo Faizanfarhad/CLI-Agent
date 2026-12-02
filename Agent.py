@@ -602,11 +602,11 @@ def tool_call(query, session_id: int):
             messages=messages,
             tools=tools,
             think=True,
-            keep_alive="20m",
+            keep_alive=KEEP_ALIVE,
             stream=True,
             options={
-                "num_ctx": 5120,
-                "num_thread": 9,
+                "num_ctx": NUM_CTX,
+                "num_thread": NUM_THREAD,
             },
 
         )
@@ -763,11 +763,11 @@ def voice_chat_tool_call(query, session_id: int):
             messages=messages,
             tools=tools,
             think=True,
-            keep_alive="20m",
+            keep_alive=KEEP_ALIVE,
             stream=True,
             options={
-                "num_ctx": 5120,
-                "num_thread": 9,
+                "num_ctx": NUM_CTX,
+                "num_thread": NUM_THREAD,
             },
 
         )
@@ -787,9 +787,7 @@ def voice_chat_tool_call(query, session_id: int):
             if chunk.message.content:
                 response_parts.append(chunk.message.content)
                 if not answer_started:
-                    print("\n" + "=" * 40 + "Final Answer" + "=" * 40 + "\n")
                     answer_started = True
-                print(chunk.message.content, flush=True, end="")
 
             if chunk.message.tool_calls:
                 assistant_message = chunk.message

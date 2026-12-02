@@ -2,11 +2,15 @@ from pathlib import Path
 import time 
 
 #######Add your local downloaded model in this list 
-models_availabel = ["gpt20b","gemma27b-4bit","qwen3.8-27b","maternion/context-1","bonsai-2:27b"]  #Update this to see the available models in the /models commmand
+models_availabel = ["nemotron-3.5-bolt:e4b","gemma27b-4bit","qwen3.8-27b","maternion/context-1","bonsai-2:27b"]  #Update this to see the available models in the /models commmand
 
 #default is first model 
 MODEL_NAME = models_availabel[0] #and use the /models <id> (id would be the index of the model) to switch on that 
 
+##########Model config
+NUM_CTX = 5120
+NUM_THREAD = 9
+KEEP_ALIVE="20m"
 
 
 MEMORY_DIR = Path(__file__).parent / "savedMem" 
@@ -48,11 +52,11 @@ available_voices = ['bill_boerst','caro_davy','charles','cosette','eponine','eve
         'stuart_bell' ,
         'vera' 
         ]
+######## Listening components 
 voice_path = "testing/myvoice.wav"
 OWN_VOICE_PATH =  voice_path if Path(voice_path).exists() else None
 
-## Listening components
-ASR_MODEL_NAME = "small.en"
+ASR_MODEL_NAME = "distil-medium.en"
 ASR_LANGUAGE: str | None = "en"  # Pin English to avoid language auto-detection errors.
 ASR_INITIAL_PROMPT: str | None = None  # Optional names or domain terms that may be misrecognized.
 ASR_BEAM_SIZE = 5
@@ -60,8 +64,11 @@ SAMPLE_RATE = 16000
 CHUNK_SAMPLES = 512  # 32 ms at 16 kHz; Silero VAD window and Whisper's native rate
 SILENCE_CHUNKS = 35  # ~1.12 s trailing silence; avoids splitting at short pauses.
 PRE_BUFFER_CHUNKS = 15  # ~480 ms lookback to reduce clipped initial sounds.
-SPEECH_THRESHOLD = 0.35  # More sensitive to soft speech; may pick up more background noise.
+SPEECH_THRESHOLD = 0.40  # More sensitive to soft speech; may pick up more background noise.
+VOICE_DEVICE = "cpu"
+COMPUTE_TYPE = "int16"
 
+#################### Prompt config
 current_time = time.strftime("%Y-%m-%d %H:%M:%S")
 
 _CORE_RULES = f"""You are a local-first CLI AI agent (current time: {current_time}).
@@ -88,8 +95,17 @@ SYSTEM_PROMPT = f"""{_CORE_RULES}
 
 VOICE_SYSTEM_PROMPT = f"""{_CORE_RULES}
 
-### Voice Mode Rules
-- Treat user input as microphone-transcribed text; ask for clarification if a transcription error makes the intent unclear.
-- Reply in concise, natural spoken prose—avoid Markdown tables, long lists, or reading lengthy code aloud.
-- Call `text_to_voice` once per completed reply with the final answer in `text` (never speak thinking, tool details, or interim steps, and do not call it again once it succeeds).
-- Omit `own_voice` for the default voice, or pass only a valid audio-file path/supported built-in voice—never pass a language code. If TTS playback fails, state so plainly and provide the text answer."""
+### Voice Mode Rules (strict — these override every other output rule)
+- This is a spoken conversation. `text_to_voice` is your ONLY user-facing output channel. A reply that was not passed to `text_to_voice` has not been delivered.
+- Every turn MUST include exactly one successful `text_to_voice` call containing the complete final answer in its `text` argument. This applies to answers, clarifying questions, confirmations, and error explanations.
+- Before writing anything to the user, call `text_to_voice` with the full answer. Use concise, natural spoken prose. Do not use Markdown, tables, code blocks, emoji, or read long paths or code aloud.
+- Never deliver the answer as plain assistant text. Do not assume the terminal will display or speak it. If you are about to output the answer as normal text, stop and call `text_to_voice` instead.
+- Do not call `text_to_voice` for thinking, tool output, progress updates, or interim steps. One completed reply = one `text_to_voice` call.
+- After `text_to_voice` succeeds, do not repeat, summarize, or restate the answer in text. End the turn with exactly `[spoken]` and nothing else. `[spoken]` is an internal completion marker, not the answer.
+- If the microphone transcript is ambiguous, ask one brief clarifying question through `text_to_voice` and wait for the next user turn.
+- Omit `own_voice` for the default voice, or pass only a supported voice name or an existing audio-file path — never a language code.
+- Only if `text_to_voice` fails after one retry: output the answer as plain text prefixed with `[TTS failed]` so the user is not left without a response.
+- Final check before ending the turn: "Did I call `text_to_voice` exactly once with the complete answer?" If not, call it now. Never end a turn without speaking the answer."""
+
+
+###############
