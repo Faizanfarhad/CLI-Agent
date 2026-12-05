@@ -191,7 +191,7 @@ to close the active session and stop the playground container.
 | `/mic` | Record one utterance from the microphone and transcribe it. |
 | `/voice_chat` | Start continuous voice conversation; say “stop voice chat” or “exit voice chat” to return to the CLI. |
 | `/sessions` | List previous sessions that contain saved chats. |
-| `/sessions <id>` | Resume a listed session and close the active session. |
+| `/resume <id>` | Resume a listed session and close the active session. |
 | `/delete_session <id>` | Permanently delete a session and its chat history after confirmation. |
 | `/new` | Close the active session and start a new one. |
 | `/exit` | Close the session and stop the playground container. |
@@ -302,7 +302,7 @@ The default memory paths are defined in `config.py`:
 Each program run starts a new conversation session. The CLI accepts:
 
 - `/sessions` to list sessions that contain saved chats.
-- `/sessions <id>` to resume a listed session.
+- `/resume <id>` to resume a listed session.
 - `/new` to start another session.
 - `/exit` to close the active session and exit.
 
